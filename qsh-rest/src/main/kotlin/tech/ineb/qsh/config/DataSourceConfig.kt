@@ -22,8 +22,9 @@ This class maintains ...
  */
 @Configuration
 class DataSourceConfig() {
+    @Bean
     @ConfigurationProperties(prefix = "spring.datasource.hikari")
-    fun hikariConfig(): HikariConfig? {
+    fun hikariConfig(): HikariConfig {
         return HikariConfig()
     }
 
