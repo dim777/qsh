@@ -1,0 +1,13 @@
+spring:
+  datasource:
+    hikari:
+      jdbcUrl: jdbc:postgresql://localhost:5432/md_db?currentSchema=md
+      username: postgres
+      password: password
+      driverClassName: org.postgresql.Driver
+      minimumIdle: 2
+      maximumPoolSize: 10
+      idleTimeout: 60000
+      poolName: PgMdHikariCP
+      maxLifetime: 55000
+      connectionTimeout: 30000
