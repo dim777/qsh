@@ -8,8 +8,8 @@ import org.springframework.boot.runApplication
  * @author Dmitrii Erokhin dmitrii.erokhin@ineb.io
  */
 @SpringBootApplication
-class QshApp {
-    fun main(args: Array<String>) {
-        runApplication<QshApp>(*args)
-    }
+class QshApp
+
+fun main(args: Array<String>) {
+    runApplication<QshApp>(*args)
 }

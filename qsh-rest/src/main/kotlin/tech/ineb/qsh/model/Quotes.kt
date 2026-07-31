@@ -3,12 +3,12 @@ package tech.ineb.qsh.model
 import java.util.*
 
 
-class Quotes {
+class Quotes : TreeMap<Int, Int>() {
     fun getQuotes(): Array<MarketOrder?> {
         val marketOrders: Array<MarketOrder?> = arrayOfNulls(this.size)
         var idx: Int = -1
 
-        val iterator = this.iterator()
+        val iterator = this.entries.iterator()
 
         while (iterator.hasNext()) {
             val entity = iterator.next()
