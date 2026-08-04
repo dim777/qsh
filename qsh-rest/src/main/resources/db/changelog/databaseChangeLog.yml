@@ -1,26 +1,9 @@
 databaseChangeLog:
   - changeSet:
-      id: 0.1
+      id: 1.0
       author: dim777
-      comment: schema creation
+      comment: initial schema (md) — reference data, normalised market data, raw QSH ingestion tables
       changes:
         - sqlFile:
-            path: sql/changelog-0.1.sql
-            relativeToChangelogFile: true
-  - changeSet:
-      id: 0.2
-      author: dim777
-      comment: initial
-      changes:
-        - sqlFile:
-            path: sql/changelog-0.2.sql
-            relativeToChangelogFile: true
-  - changeSet:
-      id: 0.2.1
-      context: test
-      comment: test scope
-      author: dim777
-      changes:
-        - sqlFile:
-            path: sql/changelog-test-0.2.sql
+            path: sql/changelog-1.0.sql
             relativeToChangelogFile: true

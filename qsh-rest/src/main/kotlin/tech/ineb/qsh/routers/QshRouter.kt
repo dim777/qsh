@@ -2,40 +2,28 @@ package tech.ineb.qsh.routers
 
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.http.MediaType
 import org.springframework.http.MediaType.APPLICATION_JSON
-import org.springframework.web.reactive.function.BodyInserters.fromValue
-import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.router
-import tech.ineb.qsh.handlers.files.QshFilesHandler
+import tech.ineb.qsh.qsh.QshHandler
 
 /**
-This class maintains ...
-
-@author Dmitrii Erokhin dmitrii.erokhin@ineb.io
+ * QSH REST routes: ingest a day of market data from the QScalp mirror into
+ * Postgres, then page it back per stream for backtesting.
+ *
+ * @author Dmitrii Erokhin dmitrii.erokhin@ineb.io
  */
 @Configuration
-class QshRouter(private val handler: QshFilesHandler) {
+class QshRouter(private val handler: QshHandler) {
     @Bean
     fun route() = router {
-        ("/files").nest {
-            GET("/route") {
-                val arr = arrayOf(1, 2, 3)
-                ServerResponse
-                        .ok()
-                        .body(fromValue(arr))
+        "/qsh".nest {
+            accept(APPLICATION_JSON).nest {
+                POST("/ingest", handler::ingest)          // {date, securities[], streams?}
             }
-            // todo: just sample get code
-//            accept(APPLICATION_JSON).nest {
-//                (GET("/upload/") or GET("/devices/")).invoke(handler::getAllDevices)
-//            }
-            (accept(APPLICATION_JSON) and "/upload").nest {
-                POST("/qsh", handler::addQshFileToProcess)
-            }
-        }
-        (accept(MediaType.TEXT_HTML) and "/utils").nest {
-            GET("/light") { _ -> ServerResponse.ok().body(fromValue(arrayOf(1, 2, 3))) }
-            POST("/light") { _ -> ServerResponse.ok().body(fromValue(arrayOf(1, 2, 3))) }
+            GET("/meta", handler::meta)                    // ?security&date&stream → count/min/max ts
+            GET("/quotes", handler::quotes)                // ?security&date&page&size
+            GET("/deals", handler::deals)
+            GET("/auxinfo", handler::auxinfo)
         }
     }
 }

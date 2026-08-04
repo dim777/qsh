@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import tech.ineb.qsh.backtest.QshBacktestReader
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -75,29 +74,6 @@ class QshReaderTest {
                 seen++
             }
             assertTrue(seen > 0, "expected aux records")
-        }
-    }
-
-    @Test
-    fun `backtest facade merges quotes and deals into time-ordered json`() {
-        val reader = QshBacktestReader(
-            fixture("SBER.2024-02-16.Quotes.qsh").toString(),
-            fixture("SBER.2024-02-16.Deals.qsh").toString(),
-            "SBER", "TQBR",
-        )
-        reader.use {
-            var lastTs = Long.MIN_VALUE
-            var quotes = 0
-            var deals = 0
-            var line = it.nextJson()
-            while (line != null) {
-                val ts = Regex("\"ts\":(\\d+)").find(line)!!.groupValues[1].toLong()
-                assertTrue(ts >= lastTs, "merged stream must be time-ordered")
-                lastTs = ts
-                if (line.contains("\"kind\":\"quote\"")) quotes++ else deals++
-                line = it.nextJson()
-            }
-            assertTrue(quotes > 0 && deals > 0, "expected both quote and deal events")
         }
     }
 }

@@ -1,4 +1,19 @@
+qsh:
+  security:
+    # Required. Callers send this UUID as the X-API-Key header. No default on purpose:
+    # startup fails if it is unset rather than booting an unprotected service.
+    api-key: ${QSH_API_KEY:}
+
 spring:
+  # Boot's default is classpath:/db/changelog/db.changelog-master.yaml — point it at
+  # ours, otherwise migrations are silently skipped and every query hits a missing table.
+  liquibase:
+    change-log: classpath:/db/changelog/databaseChangeLog.yml
+    # The JDBC url pins currentSchema=md, but md is created *by* the changelog — so
+    # Liquibase cannot put its tracking tables there on a virgin database ("no schema
+    # has been selected to create in"). Keep them in public; every migration statement
+    # is md-qualified anyway.
+    liquibase-schema: public
   datasource:
     hikari:
       jdbcUrl: jdbc:postgresql://localhost:5432/md_db?currentSchema=md
