@@ -10,6 +10,7 @@ plugins {
 }
 
 val jooqVersion = "3.21.6"
+val testcontainersVersion = "1.21.3"
 
 java {
     toolchain { languageVersion.set(JavaLanguageVersion.of(25)) }
@@ -52,27 +53,12 @@ jooq {
                         value = "POSTGRES"
                     }
                 }
-                forcedTypes {
-                    // md.qsh_quote.book is `jsonb` in Postgres, but DDLDatabase
-                    // interprets the DDL on an internal H2 — which has no `jsonb`
-                    // type and collapses it to `json`, so codegen would emit
-                    // org.jooq.JSON. Force the built-in JSONB type back so the
-                    // generated field matches the live column.
-                    forcedType {
-                        name = "JSONB"
-                        // lowercase: defaultNameCase = lower (see above)
-                        includeExpression = """md\.qsh_quote\.book"""
-                    }
-                }
-                // We map `book` to jOOQ's native org.jooq.JSONB and no further: the
-                // repository wraps/reads the JSON string via JSONB.valueOf / .data().
-                // No userType on purpose — QshIngestService hand-builds the book JSON,
-                // so keeping it an opaque blob avoids a parse + re-serialise per row on
-                // the tick-volume ingest path. If we ever want typed access, add
-                // `jsonConverter = true` (plus org.jooq:jooq-jackson-extensions) rather
-                // than a custom `binding` class — a binding would have to be on the
-                // codegen classpath, but src/main isn't compiled until AFTER
-                // jooqCodegen runs.
+                // No forcedTypes needed: the order book is four int[] columns, which
+                // DDLDatabase and Postgres agree on (jOOQ generates Integer[]). The
+                // previous `book jsonb` column DID need one — DDLDatabase interprets the
+                // DDL on an internal H2, which has no jsonb type and collapses it to
+                // json — so if a jsonb column ever comes back, force it with
+                // `forcedType { name = "JSONB"; includeExpression = ... }`.
             }
             generate {
                 isJavaTimeTypes = true
@@ -87,8 +73,8 @@ jooq {
 }
 
 dependencies {
-    // The pure-Kotlin QSH reader library lives in :qsh-lib and backs the REST API.
-    implementation(project(":qsh-lib"))
+    // The QSH v4 reader lives in this module (package tech.ineb.qsh.reader) —
+    // no separate qsh-lib dependency.
 
     implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-webflux")
@@ -120,6 +106,13 @@ dependencies {
         exclude(group = "org.junit.vintage", module = "junit-vintage-engine")
     }
     testImplementation("io.projectreactor:reactor-test")
+    testImplementation(kotlin("test"))
+    // Real Postgres for the repository round-trip: the int[] <-> IntArray binding and the
+    // migration scripts (including the TimescaleDB one) cannot be verified against a mock.
+    // Explicit version: Spring Boot 4's BOM does not manage the testcontainers artifacts.
+    testImplementation("org.testcontainers:postgresql:$testcontainersVersion")
+    testImplementation("org.testcontainers:junit-jupiter:$testcontainersVersion")
+    testRuntimeOnly("org.postgresql:postgresql")
 }
 
 tasks.withType<Test> {

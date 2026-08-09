@@ -1,6 +1,10 @@
 services:
   postgres:
-    image: postgres:17
+    # TimescaleDB (Postgres 17 + the timescaledb extension preloaded). The raw QSH
+    # tables are hypertables with columnar compression — see db/changelog/sql/tsdb-1.0.sql.
+    # Plain postgres:17 will not work: CREATE EXTENSION timescaledb needs the library in
+    # shared_preload_libraries, which this image configures for us.
+    image: timescale/timescaledb:latest-pg17
     container_name: qsh-postgres
     environment:
       POSTGRES_DB: md_db

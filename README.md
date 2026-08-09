@@ -1,11 +1,8 @@
-# qsh — QScalp History (QSH v4) reader
+# qsh — QScalp History (QSH v4) reader + REST API
 
-Gradle multi-module project:
-
-| Module      | Type                     | Purpose                                                        |
-|-------------|--------------------------|---------------------------------------------------------------|
-| `qsh-lib`   | pure Kotlin library      | QSH v4 binary reader (Quotes / Deals / AuxInfo). No Spring. Consumed by `qsh-rest`. |
-| `qsh-rest`  | Spring Boot REST API     | Ingests QSH day files into Postgres and serves them paginated for backtesting. Depends on `qsh-lib`. |
+Single Gradle module, **`qsh-rest`** (Spring Boot): a self-contained QSH v4 binary
+reader (`tech.ineb.qsh.reader`) plus a REST API that ingests QSH day files into
+Postgres and serves them paginated for backtesting.
 
 The Python backtester (`agent-model-v02/src/engine/backtest`) talks to `qsh-rest`
 over HTTP (`RestTickSource`) — it never touches the binary format directly.
@@ -13,13 +10,12 @@ over HTTP (`RestTickSource`) — it never touches the binary format directly.
 ## Toolchain
 
 - Kotlin **2.3.21**, Gradle **9.1.0**, JDK toolchain **25**.
-- `qsh-lib` emits **Java 21 bytecode** while compiling on the JDK 25 toolchain.
 - `qsh-rest` targets Java 25, Spring Boot **4.1.0**.
 
 > Kotlin < 2.2 (e.g. 2.1.0) **cannot** run on JDK 25 — its compiler crashes reading
 > the JDK 25 module image (`CoreJrtFileSystem`). 2.3.21 fixes this.
 
-## qsh-lib — the reader
+## The QSH reader (`tech.ineb.qsh.reader`)
 
 Ported from the C# QScalp reference (`/prj/qsh_example/QScalp`). Public API:
 
@@ -53,14 +49,58 @@ ingest → page → backtest flow.
 ## qsh-rest — ingest + serve
 
 Downloads a day's QSH files for named securities from the QScalp mirror
-(`erinrv.qscalp.ru`), parses them with `qsh-lib`, and stores rows in Postgres
-(schema `md`: `qsh_quote` / `qsh_deal` / `qsh_auxinfo`). Then serves them paginated.
+(`erinrv.qscalp.ru`), parses them with the bundled reader, and stores rows in
+Postgres (schema `md`: `qsh_quote` / `qsh_deal` / `qsh_auxinfo`). Then serves them
+paginated.
 
 ```
 POST /qsh/ingest            {date, securities[], streams?}   → download+parse+store (idempotent)
 GET  /qsh/meta              ?security&date&stream            → {count, minTsMs, maxTsMs}
 GET  /qsh/{quotes|deals|auxinfo}?security&date&page&size     → time-ordered event pages
 ```
+
+### Storage layout (why it isn't 232 MB a day)
+
+The three raw tables are **TimescaleDB hypertables** (one chunk per `trade_date`) with
+columnar compression — so `docker-compose.yml` runs `timescale/timescaledb`, not plain
+`postgres`. Measured on one ticker-day of SBER, 704k rows:
+
+| | quotes | deals | auxinfo | total |
+|---|---|---|---|---|
+| naive: book as `jsonb`, plain Postgres | 146 MB | 39 MB | 47 MB | **232 MB** |
+| `int[]` columns + Timescale compression | 11 MB | 1.8 MB | 2.4 MB | **15 MB** |
+| (source `.qsh`, gzipped, for reference) | 4.1 MB | 0.85 MB | 0.85 MB | 5.6 MB |
+
+~15× smaller — ~4 GB per ticker-year instead of ~58 GB. Two things got it there:
+
+1. **The book is four parallel `int[]`s, not a `jsonb` blob** (`bid_prices`, `bid_qtys`,
+   `ask_prices`, `ask_qtys`, index-aligned, element 0 = best level). jsonb repeated the
+   `"price"`/`"quantity"` key names 40× per row and is an opaque blob to Timescale's
+   per-column compression: it reached only 7.8× where typed arrays reach 10.5×.
+2. **`segmentby=security, orderby=ts_ms,seq`**, so a single-security read never
+   decompresses another instrument's data.
+
+Deliberately *not* done: delta-encoding the book with periodic keyframes. Only ~11% of
+levels change between consecutive snapshots (measured: 4.4 of 39.9), so it would save a
+further ~2× at the cost of delta-diffing on ingest, keyframe management, and book
+reconstruction on read. Not worth it for ~6 MB a ticker-day.
+
+There is also **no `(…, ts_ms, seq)` index**: QSH writes records in time order, so `ts_ms`
+is monotonic in `seq` (verified — 0 of 231,984 rows out of order), making `ORDER BY seq`
+equivalent and letting the primary key serve pagination. That index cost 11 MB per table
+per ticker-day for nothing.
+
+> ⚠️ Compression runs on a **policy** (`compress_after => 7 days`), not on write, because
+> re-ingest is delete-then-insert per `(security, trade_date)` and compressed chunks won't
+> accept that freely. A day you just ingested sits at full size until the policy catches
+> up; force it with
+> `SELECT public.compress_chunk(c) FROM public.show_chunks('md.qsh_quote') c;`
+
+> All `timescaledb` calls in `sql/tsdb-1.0.sql` are schema-qualified with `public.` — the
+> datasource url pins `currentSchema=md`, so `search_path` is `md` alone and the extension's
+> functions would not resolve otherwise. That file is also named `tsdb-*` rather than
+> `changelog-*` so the jOOQ codegen glob cannot see it: `DDLDatabase`'s SQL parser does not
+> understand `create_hypertable()`.
 
 ```bash
 docker compose -f docker/docker-compose.yml up -d      # Postgres; Liquibase migrates on boot
@@ -95,11 +135,37 @@ curl -H "X-API-Key: $QSH_API_KEY" 'localhost:8080/qsh/meta?security=SiU6&date=20
 > substitute for OAuth/mTLS if the API ever gains multiple consumers or a blast radius
 > worth segmenting. Serve over TLS — the key travels in a plaintext header.
 
+## Tests
+
+```bash
+./gradlew :qsh-rest:test          # 40 tests; needs Docker for QshRepositoryIT
+```
+
+| suite | covers | infra |
+|---|---|---|
+| `BookCodecTest` | book encode/decode: bids descending, asks reversed to ascending, signs dropped, volumes summed, empty/one-sided books, int32 guard, randomised round-trip | none |
+| `ApiKeySecurityTest` | the 401/200 matrix — missing/wrong/blank/truncated/whitespace keys, key-as-query-param, writes, unknown paths, header case-insensitivity, empty 401 body, and the fail-closed startup guard | none |
+| `QshRepositoryIT` | `int[]`↔`IntArray` binding, empty sides ≠ null, int32 extremes, page boundaries (no overlap/skip, rows inserted out of order), idempotent re-ingest, `meta` bounds, per-security isolation — plus that the migrations really do produce compressed hypertables and leave no `*_page_idx` | Testcontainers |
+| `QshReaderTest` | QSH v4 binary parsing against real SBER fixtures | none |
+
+`ApiKeySecurityTest` drives the real `SecurityConfig` chain through `WebFilterChainProxy`
+rather than a Spring test slice — no context, no database, milliseconds. (Boot 4 no longer
+ships `@WebFluxTest`: the test slices moved into per-technology modules.)
+
+`QshRepositoryIT` executes the actual `changelog-1.0.sql` + `tsdb-1.0.sql` over a connection
+pinned to `currentSchema=md`, i.e. how the app connects — the exact condition that made the
+Timescale script fail with *"function by_range(unknown, interval) does not exist"* before
+those calls were qualified with `public.`.
+
+The suites were mutation-checked, not merely observed green: always-true key comparison → 3
+failures; fail-closed guard removed → 1; `unboxed()` returning empty → 5; asks not
+reversed → 4.
+
 ## Build
 
 ```bash
-./gradlew :qsh-lib:build          # library + tests (validated against real SBER fixtures)
-./gradlew :qsh-rest:bootRun       # REST API — needs GH Packages auth (see below)
+./gradlew :qsh-rest:build         # compile + tests + jOOQ codegen
+./gradlew :qsh-rest:bootRun       # run the REST API
 ```
 
 ### Building qsh-rest (jOOQ codegen)

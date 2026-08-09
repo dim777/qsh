@@ -158,25 +158,38 @@ ALTER TABLE md.bid_price_order_book
 
 -- ── raw QSH ingestion tables ──────────────────────────────────────────────────
 -- One row per QSH record. Keyed by (security, trade_date, seq): seq is the record
--- ordinal in file order (from 0), which breaks ties for the non-unique ts_ms and
--- doubles as the idempotency key (re-ingest = delete-then-insert for a
--- (security, trade_date)). The (security, trade_date, ts_ms, seq) index is the
--- pagination key.
+-- ordinal in file order (from 0) and doubles as the idempotency key (re-ingest =
+-- delete-then-insert for a (security, trade_date)).
+--
+-- There is deliberately NO (…, ts_ms, seq) index. QSH writes records in time order,
+-- so ts_ms is monotonically non-decreasing in seq — verified on a full ticker-day
+-- (0 of 231,984 rows out of order) — which makes ORDER BY seq equivalent to
+-- ORDER BY ts_ms, seq and lets the primary key serve pagination. The extra index
+-- cost 11 MB per table per ticker-day for nothing.
+--
+-- These are TimescaleDB hypertables; see tsdb-1.0.sql for the partitioning and
+-- columnar compression, which is where the real space saving comes from.
 
+-- The order book is stored as four parallel int arrays rather than one jsonb blob.
+-- Measured on a ticker-day of SBER (231,985 snapshots, ~40 levels each): jsonb cost
+-- 146 MB raw / 24 MB compressed, these arrays cost 115 MB raw / 11 MB compressed.
+-- Two reasons: jsonb repeats the "price"/"quantity" key names 40x per row, and it is
+-- an opaque blob to Timescale's per-column typed compression. Arrays are index-aligned
+-- (bid_prices[i] pairs with bid_qtys[i]) and already in wire order: bids descending by
+-- price, asks ascending, i.e. element 0 is the best level on each side. Side totals are
+-- derived by summing on read, not stored.
 CREATE TABLE md.qsh_quote
 (
     security   varchar(64) NOT NULL,
     trade_date date        NOT NULL,
     seq        int         NOT NULL,
     ts_ms      bigint      NOT NULL,          -- Unix epoch ms (QshRecord.timeMs)
-    book       jsonb       NOT NULL,          -- {"bids":[{price,quantity}],"asks":[...],"bidVolume":..,"askVolume":..}
-                                              -- jOOQ maps jsonb → org.jooq.JSONB; the repository stores/returns the
-                                              -- blob opaquely (JSONB.valueOf / .data()), so there is no per-row
-                                              -- parse. jsonb (not json) keeps it validated, normalised and
-                                              -- GIN-indexable should we later query into the book.
+    bid_prices int[]       NOT NULL,          -- raw exchange integer prices, best-first
+    bid_qtys   int[]       NOT NULL,          -- positive quantities, aligned with bid_prices
+    ask_prices int[]       NOT NULL,
+    ask_qtys   int[]       NOT NULL,
     CONSTRAINT qsh_quote_pkey PRIMARY KEY (security, trade_date, seq)
 );
-CREATE INDEX qsh_quote_page_idx ON md.qsh_quote (security, trade_date, ts_ms, seq);
 
 CREATE TABLE md.qsh_deal
 (
@@ -191,7 +204,6 @@ CREATE TABLE md.qsh_deal
     open_interest bigint      NOT NULL,
     CONSTRAINT qsh_deal_pkey PRIMARY KEY (security, trade_date, seq)
 );
-CREATE INDEX qsh_deal_page_idx ON md.qsh_deal (security, trade_date, ts_ms, seq);
 
 CREATE TABLE md.qsh_auxinfo
 (
@@ -210,4 +222,3 @@ CREATE TABLE md.qsh_auxinfo
     message       text             NOT NULL DEFAULT '',
     CONSTRAINT qsh_auxinfo_pkey PRIMARY KEY (security, trade_date, seq)
 );
-CREATE INDEX qsh_auxinfo_page_idx ON md.qsh_auxinfo (security, trade_date, ts_ms, seq);

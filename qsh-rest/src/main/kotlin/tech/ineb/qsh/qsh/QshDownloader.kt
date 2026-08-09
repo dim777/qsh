@@ -16,7 +16,7 @@ import java.time.Duration
  *
  * The mirror lays files out as `<baseUrl>/<date>/<TICKER>.<date>.<Stream>.qsh`
  * (Stream ∈ {Quotes, Deals, AuxInfo}); the bytes are gzip-compressed QSH v4 —
- * we download them verbatim and let qsh-lib's `QshReader` decompress.
+ * we download them verbatim and let `QshReader` decompress.
  *
  * This is a BLOCKING call (java.net.http). Ingestion runs it on a bounded-elastic
  * scheduler, so streaming to a file (not into memory) keeps footprint flat

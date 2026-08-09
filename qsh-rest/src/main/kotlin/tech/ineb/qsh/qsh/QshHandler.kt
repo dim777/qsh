@@ -1,6 +1,5 @@
 package tech.ineb.qsh.qsh
 
-import tools.jackson.databind.ObjectMapper
 import org.springframework.http.MediaType.APPLICATION_JSON
 import org.springframework.stereotype.Component
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -19,7 +18,6 @@ import java.time.LocalDate
 class QshHandler(
     private val ingestService: QshIngestService,
     private val repo: QshRepository,
-    private val mapper: ObjectMapper,
 ) {
     fun ingest(request: ServerRequest): Mono<ServerResponse> =
         request.bodyToMono(IngestRequest::class.java).flatMap { req ->
@@ -45,7 +43,7 @@ class QshHandler(
     }
 
     fun quotes(request: ServerRequest): Mono<ServerResponse> = page(request) { sec, date, offset, size ->
-        repo.pageQuotes(sec, date, offset, size).map { PageItem(it.tsMs, mapper.readTree(it.book)) }
+        repo.pageQuotes(sec, date, offset, size).map { PageItem(it.tsMs, BookCodec.decode(it)) }
     }
 
     fun deals(request: ServerRequest): Mono<ServerResponse> = page(request) { sec, date, offset, size ->

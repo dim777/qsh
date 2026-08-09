@@ -24,6 +24,19 @@ data class MetaResponse(
 data class PageItem(val tsMs: Long, val payload: Any)
 data class PageResponse(val page: Int, val size: Int, val count: Int, val items: List<PageItem>)
 
+/** One order-book level. */
+data class Level(val price: Int, val quantity: Int)
+
+/**
+ * A quote snapshot on the wire: `{"bids":[{price,quantity}],"asks":[…],"bidVolume":…,"askVolume":…}`.
+ * Element 0 of each side is the best level. The volumes are summed on read rather than
+ * stored — see QshIngestService.bookRow.
+ */
+data class BookPayload(
+    val bids: List<Level>, val asks: List<Level>,
+    val bidVolume: Long, val askVolume: Long,
+)
+
 data class DealPayload(val side: String, val price: Long, val quantity: Long)
 data class AuxPayload(
     val price: Long, val askTotal: Long, val bidTotal: Long, val openInterest: Long,

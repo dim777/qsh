@@ -12,8 +12,8 @@ import java.nio.file.Path
 import java.time.LocalDate
 
 /**
- * Downloads a day's QSH files for named securities, parses them with the qsh-lib
- * reader, and persists rows via [QshRepository]. Delete-then-insert per (security,
+ * Downloads a day's QSH files for named securities, parses them with the bundled
+ * QSH reader, and persists rows via [QshRepository]. Delete-then-insert per (security,
  * stream) makes re-ingestion idempotent; rows are flushed in [BATCH]-sized
  * multi-row inserts so memory stays flat over a ~200k-record file.
  *
@@ -69,7 +69,7 @@ class QshIngestService(
                 val rec = reader.read() ?: break
                 if (rec.type == StreamType.QUOTES) {
                     @Suppress("UNCHECKED_CAST")
-                    batch += QuoteRow(seq, rec.timeMs, bookJson(rec.data as List<Quote>))
+                    batch += BookCodec.encode(seq, rec.timeMs, rec.data as List<Quote>)
                 }
                 seq++
                 if (batch.size >= BATCH) { repo.insertQuotes(security, date, batch); total += batch.size; batch.clear() }
@@ -116,32 +116,6 @@ class QshIngestService(
         }
         if (batch.isNotEmpty()) { repo.insertAux(security, date, batch); total += batch.size }
         return total
-    }
-
-    /**
-     * Shape a QSH book snapshot into the wire/stored JSON. The reader's book is
-     * descending by price: bids (volume<0) stay best-first; asks (volume>0) are
-     * reversed to ascending so asks[0] is the best (lowest) ask. Signs dropped,
-     * side totals summed. This matches the Python backtester's quote payload.
-     */
-    private fun bookJson(book: List<Quote>): String {
-        val bids = StringBuilder()
-        val askEntries = ArrayList<String>()
-        var bidVolume = 0L
-        var askVolume = 0L
-        for (qt in book) {
-            if (qt.volume < 0) {
-                val v = -qt.volume
-                bidVolume += v
-                if (bids.isNotEmpty()) bids.append(',')
-                bids.append("{\"price\":").append(qt.price).append(",\"quantity\":").append(v).append('}')
-            } else if (qt.volume > 0) {
-                askVolume += qt.volume
-                askEntries += "{\"price\":${qt.price},\"quantity\":${qt.volume}}"
-            }
-        }
-        val asks = askEntries.asReversed().joinToString(",")
-        return "{\"bids\":[$bids],\"asks\":[$asks],\"bidVolume\":$bidVolume,\"askVolume\":$askVolume}"
     }
 
     companion object {

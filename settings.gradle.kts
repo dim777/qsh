@@ -7,4 +7,4 @@ pluginManagement {
 }
 
 rootProject.name = "qsh"
-include("qsh-lib", "qsh-rest")
+include("qsh-rest")

@@ -7,3 +7,12 @@ databaseChangeLog:
         - sqlFile:
             path: sql/changelog-1.0.sql
             relativeToChangelogFile: true
+  - changeSet:
+      id: 1.0-tsdb
+      author: dim777
+      comment: TimescaleDB hypertables + columnar compression for the raw QSH tables
+      changes:
+        - sqlFile:
+            path: sql/tsdb-1.0.sql
+            relativeToChangelogFile: true
+            splitStatements: true
